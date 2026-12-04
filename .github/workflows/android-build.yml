@@ -1,0 +1,77 @@
+name: NEXUS RETROID X ULTRA — Android APK CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20 and build web assets into Android assets
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install web dependencies and build frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+          mkdir -p app/src/main/assets
+          rm -rf app/src/main/assets/*
+          cp -r dist/* app/src/main/assets/
+
+      - name: Setup JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK (Fixed cmdline-tools path)
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '12266719'
+
+      - name: Accept Android SDK Licenses Safely (Fixes SIGPIPE 141 & hang)
+        shell: bash
+        run: |
+          set +o pipefail
+          SDK_BIN="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDK_BIN" ]; then
+            SDK_BIN="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)"
+          fi
+          mkdir -p "$ANDROID_HOME/licenses"
+          yes | "$SDK_BIN" --licenses > /dev/null 2>&1 || true
+          "$SDK_BIN" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.7'
+
+      - name: Validate Project Structure
+        run: bash scripts/validate-project.sh
+
+      - name: Run Kotlin Unit Tests & Assemble Debug APK
+        run: |
+          chmod +x ./gradlew
+          gradle --no-daemon clean testDebugUnitTest assembleDebug --stacktrace
+
+      - name: Verify Generated Debug APK
+        run: bash scripts/verify-apk.sh
+
+      - name: Upload NEXUS RETROID X ULTRA Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXUS-RETROID-X-ULTRA-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
